@@ -1,0 +1,24 @@
+call:
+  name: Anrufen
+  description: Ruft einen freigegebenen SIP-Benutzer an.
+  fields:
+    contact:
+      name: Benutzername
+      required: true
+      selector:
+        text:
+    message:
+      name: Nachricht nach der PIN
+      selector:
+        text:
+    conversation:
+      name: Gespräch fortsetzen
+      default: true
+      selector:
+        boolean:
+stop:
+  name: Auflegen
+  description: Beendet das Gespräch oder bricht den Rückruf ab.
+status:
+  name: Status
+  description: Meldet Registrierung, Belegung und letzten Telefonstatus.

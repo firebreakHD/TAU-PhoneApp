@@ -1,0 +1,15 @@
+name: TAU Phone
+version: "0.1.0"
+slug: tau_phone
+description: Linphone-Anrufe mit lokalem Audiotest, Assist und TRC
+arch: [amd64]
+startup: application
+boot: auto
+init: false
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:phone
+homeassistant_api: true
+watchdog: http://[HOST]:8098/health
+options: {}
+schema: {}

@@ -1,0 +1,97 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TAU Phone</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10181f;color:#f1f6fa;font:15px/1.45 system-ui}main{max-width:930px;margin:auto;padding:24px}header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:26px;letter-spacing:-1px;margin:0}b,small{color:#69e0c3}h2{font-size:17px;margin:0 0 14px}section{border:1px solid #33434e;border-radius:16px;background:#19262f;padding:20px;margin-top:16px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}label,p{display:block;color:#b4c6d3;font-size:14px}input,select,button{font:inherit;color:inherit;border:1px solid #405463;border-radius:9px;padding:11px;background:#10181f;min-width:0}input:not([type=checkbox]),select{width:100%;margin-top:5px;color:white}button{cursor:pointer;background:#293b49;font-weight:600}button:hover{border-color:#69e0c3}.primary{background:#69e0c3;color:#0a2728}button:disabled{opacity:.5;cursor:default}.stop{color:#ffa197}input[type=checkbox]{accent-color:#69e0c3}.contact{display:grid;grid-template-columns:1fr 1fr auto auto;gap:8px;align-items:center;margin-bottom:10px}#notice{position:sticky;bottom:12px;display:block;background:#f8dfab;color:#19262f;padding:10px;border-radius:8px}#notice:empty{display:none}summary{cursor:pointer}#reg{padding:7px 12px;border-radius:24px;background:#25343e}hr{border:0;border-top:1px solid #354953;margin:20px 0}small{display:block;margin:10px 0} @media(max-width:550px){main{padding:12px}section{padding:14px}.contact{grid-template-columns:1fr 1fr}.row>*{flex:auto}}
+</style>
+<main><header><h1><b>TAU</b> Phone</h1><span id="reg">Verbinde …</span></header>
+<section><h2 id="status">Leitung</h2><div class="grid"><label>Anrufen<select id="target"></select></label><label>Start<select id="delay"><option value="0">Sofort</option><option value="720">In 12 Minuten</option><option value="1800">In 30 Minuten</option></select></label></div>
+<small id="count"></small><div class="row"><button id="echo" class="primary">Audiotest</button><button id="call">Gespräch starten</button><button id="stop" class="stop">Abbrechen / Auflegen</button></div><p>Beim Audiotest hörst du nach der Ansage deine eigenen Worte. Verwende für den Rückruf einen gespeicherten Kontakt.</p></section>
+<form id="settings"><section><h2>Linphone · sip.linphone.org</h2><div class="grid"><label>Benutzername von TAU<input autocomplete="off" id="user" required pattern="[a-z0-9._\-]+"></label><label>Passwort von TAU<input type="password" id="password" autocomplete="new-password"></label></div><p>Registrar sip:sip.linphone.org · TLS und SRTP</p>
+<label><input id="auto" type="checkbox"> Anrufe aktiver Kontakte automatisch annehmen</label>
+<hr><h2>Kontakte</h2><div id="contacts"></div><button id="add" type="button">+ Kontakt hinzufügen</button><p>Nur den Benutzernamen vor @sip.linphone.org eingeben.</p></section>
+<section><h2>Gesprächspartner</h2>
+<label>Für eingehende und ausgehende Gespräche<select id="mode"></select></label>
+<small id="hint"></small><button type="button" id="refresh">Pipelines aktualisieren</button>
+<div id="trc" hidden><p>TRC beantwortet die Frage im Wissensmodus. Die Sprachpipeline übernimmt Erkennung und Ausgabe.</p>
+<div class="grid"><label>Sprachpipeline<select id="pipe"></select></label><label>TRC-Adresse<input id="url" placeholder="http://interner-host:8099"></label><label>Chat-Token<input id="token" type="password" autocomplete="new-password"></label><label>Profil<select id="profile"><option value="jarvis">JARVIS</option><option value="friday">FRIDAY</option></select></label></div></div>
+<p id="info"></p><label>Telefon-PIN · 6 bis 10 Ziffern<input type="password" id="pin" inputmode="numeric" pattern="[0-9]{6,10}" autocomplete="new-password"></label>
+<p>Im Gespräch nach der Ansage über die Telefontastatur eingeben. Der Audiotest hat keinen Zugriff auf Assist und benötigt keine PIN.</p>
+<details><summary>Home-Assistant-Automationen</summary><label>Gemeinsamer Schlüssel der optionalen Integration<input type="password" id="key" autocomplete="new-password" pattern="[a-zA-Z0-9_\-]{32,128}"></label><p>32 bis 128 zufällige Zeichen aus Buchstaben, Ziffern, Minus oder Unterstrich.</p></details></section>
+<section><button class="primary" id="save">Speichern und verbinden</button><p>Leere Passwortfelder behalten den bisherigen Wert. Speichern startet die SIP-Anmeldung neu.</p></section></form><output id="notice"></output></main>
+<script>
+const $=id=>document.getElementById(id), secrets=['password','token','key','pin']
+let cfg,ready=false,dirty=false
+function note(t){$('notice').textContent=t}
+async function request(path,data){
+ const r=await fetch('./'+path,data?{method:'POST',headers:{'Content-Type':'application/json','X-Tau':'1'},body:JSON.stringify(data)}:{cache:'no-store'})
+ if(!r.ok)throw Error('Eingaben, Verbindung und Leitung prüfen.')
+ return r.json()
+}
+function contact(c={user:'',name:'',on:true}){
+ const row=document.createElement('div')
+ row.className='contact'
+ row.innerHTML='<input required placeholder="Name" aria-label="Name"><input required placeholder="SIP-Benutzer" aria-label="SIP-Benutzer"><label><input type="checkbox"> Aktiv</label><button type="button" aria-label="Kontakt löschen">×</button>'
+ row.children[0].value=c.name;row.children[1].value=c.user;row.querySelector('[type=checkbox]').checked=c.on
+ row.lastChild.onclick=()=>{row.remove();dirty=true}
+ $('contacts').append(row)
+}
+function mode(){
+ $('trc').hidden=$('mode').value!='trc'
+ $('info').textContent=$('mode').value=='echo'?'Audiotest aktiv. Eingehende Anrufe enden nach dem Echo.':'Verwende eine Pipeline mit eingeschränkten Berechtigungen.'
+}
+async function refresh(){
+ let list=[],warning=''
+ try{list=await request('pipes')}catch{warning='Home Assistant nicht erreichbar. Audiotest bleibt verfügbar.'}
+ const m=$('mode'),p=$('pipe')
+ m.replaceChildren(new Option('TRC / TAU','trc'),new Option('Nur Audiotest','echo'))
+ p.replaceChildren(new Option('Bitte auswählen',''))
+ for(const item of list){
+  for(const field of [m,p]){
+   const o=new Option(item.name+(item.preferred?' · Standard':'')+(item.ready?'':' · STT/TTS fehlt'),(field===m?'ha:':'')+item.id)
+   o.disabled=!item.ready;field.add(o)
+  }
+ }
+ if(cfg.pipe&&!list.some(x=>x.id===cfg.pipe&&x.ready)){
+  warning='Gespeicherte Pipeline fehlt oder ist nicht verfügbar. Bitte Auswahl prüfen.'
+  p.add(new Option('Nicht verfügbar',cfg.pipe));m.add(new Option('Nicht verfügbar','ha:'+cfg.pipe))
+ }
+ m.value=cfg.mode=='assist'?'ha:'+cfg.pipe:cfg.mode;p.value=cfg.pipe;$('hint').textContent=warning;mode()
+}
+async function poll(reset=false){
+ try{
+ const s=await request('state')
+ $('reg').textContent=['Abgemeldet','Anmeldung …','Registriert','Abgemeldet','Anmeldung fehlgeschlagen','Erneuerung …'][s.registration]
+ $('status').textContent=s.status
+ $('count').textContent=s.due?'Rückruf in '+Math.max(0,Math.ceil(s.due-Date.now()/1000))+' Sekunden':''
+ if(reset){
+ cfg=s.config
+ for(const k of ['user','url','profile'])$(k).value=cfg[k]
+ $('auto').checked=cfg.auto
+ for(const k of secrets){$(k).value='';$(k).placeholder=s.saved.includes(k)?'Gespeichert':''}
+ $('contacts').replaceChildren();cfg.contacts.forEach(contact)
+ $('target').replaceChildren(...cfg.contacts.filter(c=>c.on).map(c=>new Option(c.name,c.user)))
+ await refresh();ready=true;dirty=false
+ }
+ $('save').disabled=!ready||s.busy
+ $('echo').disabled=!ready||dirty||s.busy||!$('target').value||s.registration!=2
+ $('call').disabled=$('echo').disabled||cfg.mode=='echo'
+ }catch{note('Verbindung zum Add-on unterbrochen. Bitte neu laden.')}
+}
+$('settings').oninput=()=>dirty=true
+$('add').onclick=()=>{contact();dirty=true}
+$('mode').onchange=mode;$('refresh').onclick=refresh
+$('settings').onsubmit=async e=>{
+ e.preventDefault()
+ const m=$('mode').value
+ const body={mode:m.startsWith('ha:')?'assist':m,pipe:m.startsWith('ha:')?m.slice(3):$('pipe').value,auto:$('auto').checked,contacts:[...$('contacts').children].map(r=>({name:r.children[0].value.trim(),user:r.children[1].value.trim(),on:r.querySelector('[type=checkbox]').checked}))}
+ for(const k of ['user','url','profile',...secrets])body[k]=$(k).value
+ try{await request('save',body);await poll(true);note('Gespeichert. Prüfe den Anmeldestatus oben.')}catch(e){note(e.message)}
+}
+async function act(action,echo){
+ try{await request(action,{user:$('target').value,delay:+$('delay').value,echo});note('');await poll()}catch(e){note(e.message)}
+}
+$('stop').onclick=()=>act('stop',true)
+$('echo').onclick=()=>act('dial',true)
+$('call').onclick=()=>act('dial',false)
+poll(true).then(()=>setInterval(()=>poll(),1500))
+</script></html>

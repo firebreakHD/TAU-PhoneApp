@@ -1,0 +1,448 @@
+import os, asyncio, time, re, secrets, json, hashlib, hmac
+from pathlib import Path
+from aiohttp import web
+import phone as lp
+import brain
+
+DATA = Path("/data/tau.json")
+DOMAIN = "sip.linphone.org"
+DEFAULT = dict(
+    user="",
+    password="",
+    contacts=[],
+    auto=False,
+    mode="echo",
+    pipe="",
+    url="",
+    profile="jarvis",
+    token="",
+    pin="",
+    key="",
+)
+SECRET = {"password", "token", "pin", "key"}
+
+
+def validate(raw, old):
+    cfg = {**DEFAULT, **old}
+    for k in DEFAULT:
+        if k not in raw or (k in SECRET and not raw[k]):
+            continue
+        if type(raw[k]) != type(DEFAULT[k]):
+            raise ValueError
+        cfg[k] = raw[k]
+    if cfg["mode"] not in ("echo", "assist", "trc") or cfg["profile"] not in (
+        "jarvis",
+        "friday",
+    ):
+        raise ValueError
+    check = lambda u: re.fullmatch("[a-z0-9_.-]{1,64}", u)
+    if not check(cfg["user"]) or not cfg["password"] or len(cfg["password"]) > 256:
+        raise ValueError
+    users = set()
+    for c in cfg["contacts"]:
+        if (
+            not check(c["user"])
+            or c["user"] in users
+            or c["user"] == cfg["user"]
+            or not isinstance(c["name"], str)
+            or not c["name"].strip()
+            or type(c["on"]) != bool
+        ):
+            raise ValueError
+        users.add(c["user"])
+    if raw.get("pin"):
+        if not re.fullmatch("[0-9]{6,10}", raw["pin"]):
+            raise ValueError
+        salt = secrets.token_hex(16)
+        cfg["pin"] = salt + ":" + digest(salt, raw["pin"])
+    if cfg["mode"] != "echo" and not (cfg["pin"] and cfg["pipe"]):
+        raise ValueError
+    if cfg["url"] and not re.fullmatch(
+        r"https?://[A-Za-z0-9._-]+(:[0-9]+)?/?", cfg["url"]
+    ):
+        raise ValueError
+    if cfg["mode"] == "trc" and not (cfg["url"] and cfg["token"]):
+        raise ValueError
+    if cfg["key"] and not re.fullmatch("[A-Za-z0-9_-]{32,128}", cfg["key"]):
+        raise ValueError
+    return cfg
+
+
+def digest(salt, pin):
+    return hashlib.pbkdf2_hmac("sha256", pin.encode(), salt.encode(), 200000).hex()
+
+
+def loud(data):
+    samples = memoryview(data).cast("h")
+    return bool(samples) and sum(x * x for x in samples) > len(samples) * 420**2
+
+
+class Station:
+    def __init__(self):
+        self.cfg = {
+            **DEFAULT,
+            **(json.loads(DATA.read_text()) if DATA.exists() else {}),
+        }
+        self.p = None
+        self.job = self.timer = None
+        self.due = 0
+        self.status = "Bereit zur Einrichtung"
+        self.active = False
+        self.pending = None
+        self.failures = []
+        self.until = 0
+        self.ringing = 0
+        self.retry = 0
+        self.backoff = 15
+        self.touched = time.monotonic()
+
+    def connect(self):
+        if self.p:
+            self.p.shutdown()
+        self.retry = 0
+        self.backoff = 15
+        self.p = None
+        if self.cfg["user"]:
+            self.p = lp.Phone()
+            self.p.register(self.cfg["user"], self.cfg["password"])
+            self.status = "Warte auf Anruf"
+
+    def registered(self):
+        return lp.reg(self.p.proxy) if self.p and self.p.proxy else 0
+
+    def allowed(self, addr):
+        return any(
+            c["on"] and addr == c["user"] + "@" + DOMAIN for c in self.cfg["contacts"]
+        )
+
+    def dial(self, user, echo=True, message="", conversation=True):
+        addr = user + "@" + DOMAIN
+        if not self.allowed(addr) or self.registered() != 2 or self.busy():
+            raise ValueError
+        if not echo and self.cfg["mode"] == "echo":
+            raise ValueError
+        self.pending = (echo, message, conversation)
+        self.ringing = time.monotonic() + 42
+        if not lp.invite(self.p.c, ("sip:" + addr).encode()):
+            self.pending = None
+            raise ValueError
+        self.status = "Wählt …"
+
+    def busy(self):
+        return bool(
+            self.job or self.timer or self.pending or (self.p and lp.current(self.p.c))
+        )
+
+    async def later(self, user, seconds, echo):
+        self.due = time.time() + seconds
+        try:
+            await asyncio.sleep(seconds)
+            self.timer = None
+            self.dial(user, echo)
+        except ValueError:
+            self.status = "Rückruf ausgefallen · Registrierung oder Leitung prüfen"
+        finally:
+            self.due = 0
+
+    def stop(self):
+        if self.timer:
+            self.timer.cancel()
+        self.timer = None
+        self.due = 0
+        self.pending = None
+        if self.job:
+            self.job.cancel()
+        if self.p:
+            lp.terminate(self.p.c)
+        self.status = "Beendet"
+
+    async def talk(self, call, echo, message, conversation):
+        p = self.p
+        cfg = self.cfg
+
+        async def play(audio, interruptible=False):
+            if lp.current(p.c) != call or lp.state(call) != 8:
+                raise RuntimeError
+            duration = p.speak(call, audio)
+            p.skip = False
+            stop = time.monotonic() + duration + 0.42
+            while time.monotonic() < stop:
+                await asyncio.sleep(0.075)
+                if interruptible and p.skip:
+                    if lp.current(p.c) == call and lp.state(call) == 8:
+                        player = lp.player(call)
+                        if player:
+                            lp.close(player)
+                    break
+
+        async def say(text):
+            await play(await brain.prompt(text))
+
+        async def chunks(seconds, exact=False):
+            self.status = "Hört zu"
+            sr = lp.rate(call)
+            if sr not in (8000, 12000, 16000, 24000, 32000, 44100, 48000):
+                raise ValueError
+            begin = time.monotonic()
+            voice = 0
+            with p.audio.open("rb") as file:
+                file.seek(0, 2)
+                while time.monotonic() - begin < seconds:
+                    await asyncio.sleep(0.08)
+                    chunk = file.read()
+                    if chunk:
+                        yield chunk
+                    if loud(chunk):
+                        voice = time.monotonic()
+                    if voice and not exact and time.monotonic() - voice > 1:
+                        break
+            if not exact:
+                self.status = "Verarbeitet Antwort"
+
+        try:
+            if lp.encryption(lp.params(call)) != 1:
+                raise PermissionError
+            self.status = "SRTP verbunden"
+            await asyncio.sleep(0.6)
+            if echo:
+                await say("TAU Audiotest. Bitte sprechen Sie jetzt vier Sekunden.")
+                buf = b"".join([part async for part in chunks(4.5, True)])
+                data = await brain.pcm(buf, lp.rate(call)) if loud(buf) else None
+                if data:
+                    self.status = "Spielt Echo"
+                    await play(data)
+                    self.status = "Echo gesendet"
+                else:
+                    await say("Kein Sprachsignal erkannt.")
+                    self.status = "Kein Sprachsignal"
+                return
+            now = time.monotonic()
+            self.failures = [x for x in self.failures if now - x < 300]
+            if len(self.failures) >= 3:
+                self.status = "PIN für fünf Minuten gesperrt"
+                return
+            self.status = "Wartet auf PIN"
+            p.digits = ""
+            await say("Bitte PIN eingeben und kurz warten.")
+            deadline = time.monotonic() + 18
+            previous = ""
+            while time.monotonic() < deadline:
+                if p.digits != previous:
+                    previous = p.digits
+                    changed = time.monotonic()
+                if len(previous) >= 6 and time.monotonic() - changed > 1.5:
+                    break
+                await asyncio.sleep(0.1)
+            salt, expected = cfg["pin"].split(":")
+            if not hmac.compare_digest(
+                expected, await asyncio.to_thread(digest, salt, p.digits)
+            ):
+                self.failures.append(time.monotonic())
+                self.status = "PIN abgelehnt"
+                return
+            agent = brain.Brain(cfg)
+            if message:
+                await play(await agent.run("tts", "tts", message))
+            else:
+                await say("Hallo, ich höre zu.")
+            if conversation:
+                while True:
+                    if lp.current(p.c) != call or lp.state(call) != 8:
+                        break
+                    sr = lp.rate(call)
+                    # Start immediately so speech during the HA websocket handshake is buffered.
+                    stream = chunks(14)
+                    first = await anext(stream, None)
+                    if not first:
+                        break
+
+                    async def speech():
+                        yield first
+                        async for part in stream:
+                            yield part
+
+                    try:
+                        audio = await agent.answer((sr, speech()))
+                    finally:
+                        await stream.aclose()
+                    self.status = "Spricht"
+                    await play(audio, True)
+            self.status = "Gespräch beendet"
+        except Exception as e:
+            self.status = "Gesprächsfehler · " + self.status + " · " + type(e).__name__
+        finally:
+            p.digits = ""
+            if lp.current(p.c) == call:
+                lp.terminate(p.c)
+
+    async def loop(self):
+        self.connect()
+        while True:
+            await asyncio.sleep(0.02)
+            self.touched = now = time.monotonic()
+            if not self.p:
+                continue
+            p = self.p
+            lp.iterate(p.c)
+            if self.registered() == 4 and now >= self.retry:
+                self.retry = now + self.backoff
+                self.backoff = min(600, self.backoff * 2)
+                lp.setval("core_refresh_registers")(p.c)
+            elif self.registered() == 2:
+                self.backoff = 15
+            call = lp.current(p.c)
+            if not call:
+                if self.job:
+                    self.job.cancel()
+                    await asyncio.gather(self.job, return_exceptions=True)
+                    self.job = None
+                if self.active or self.pending:
+                    if not self.active:
+                        self.status = "Kein Gespräch zustande gekommen"
+                    self.pending = None
+                    self.active = False
+                    self.ringing = 0
+                    p.audio.unlink(missing_ok=True)
+                    p.out.unlink(missing_ok=True)
+                continue
+            st = lp.state(call)
+            if st == 1:
+                if (
+                    self.pending
+                    or self.timer
+                    or not self.cfg["auto"]
+                    or not self.allowed(p.remote(call))
+                ):
+                    lp.terminate(p.c)
+                    continue
+                self.pending = (self.cfg["mode"] == "echo", "", True)
+                self.ringing = now + 35
+                lp.accept(call)
+            elif st == 8 and not self.job:
+                if not self.pending or not self.allowed(p.remote(call)):
+                    lp.terminate(p.c)
+                    continue
+                self.active = True
+                self.until = now + 240
+                self.job = asyncio.create_task(self.talk(call, *self.pending))
+            if (self.active and now > self.until) or (
+                not self.active and self.ringing and now > self.ringing
+            ):
+                self.stop()
+
+
+station = Station()
+
+
+async def endpoint(req):
+    s = station
+    action = req.match_info["action"]
+    if action == "state":
+        return web.json_response(
+            dict(
+                status=s.status,
+                registration=s.registered(),
+                due=s.due,
+                busy=s.busy(),
+                saved=[k for k in SECRET if s.cfg[k]],
+                config={k: v for k, v in s.cfg.items() if k not in SECRET},
+            )
+        )
+    if action == "pipes":
+        try:
+            return web.json_response(await brain.pipelines())
+        except Exception:
+            raise web.HTTPServiceUnavailable
+    if req.method != "POST" or req.headers.get("X-Tau") != "1":
+        raise web.HTTPForbidden
+    try:
+        body = await req.json()
+        if action == "stop":
+            s.stop()
+        elif action == "save" and not s.busy():
+            cfg = validate(body, s.cfg)
+            tmp = DATA.with_suffix(".tmp")
+            tmp.write_text(json.dumps(cfg))
+            tmp.replace(DATA)
+            s.cfg = cfg
+            s.connect()
+        elif action == "dial" and not s.busy():
+            delay = int(body["delay"])
+            if (
+                type(body["echo"]) != bool
+                or not 0 <= delay <= 3600
+                or not s.allowed(body["user"] + "@" + DOMAIN)
+            ):
+                raise ValueError
+            if delay:
+                s.timer = asyncio.create_task(
+                    s.later(body["user"], delay, body["echo"])
+                )
+            else:
+                s.dial(body["user"], body["echo"])
+        else:
+            raise ValueError
+    except (ValueError, TypeError, KeyError):
+        raise web.HTTPBadRequest
+    return web.json_response({"ok": True})
+
+
+async def automation(req):
+    s = station
+    if not s.cfg["key"] or not hmac.compare_digest(
+        req.headers.get("Authorization", ""), "Bearer " + s.cfg["key"]
+    ):
+        raise web.HTTPForbidden
+    if req.method == "GET":
+        return web.json_response(
+            dict(status=s.status, busy=s.busy(), registered=s.registered() == 2)
+        )
+    body = await req.json()
+    if req.path == "/stop":
+        s.stop()
+    else:
+        try:
+            s.dial(body["contact"], False, body["message"][:600], body["conversation"])
+        except (ValueError, TypeError, KeyError):
+            raise web.HTTPConflict
+    return web.json_response({"ok": True})
+
+
+async def run():
+    os.umask(0o077)
+    DATA.parent.mkdir(exist_ok=True)
+
+    async def health(req):
+        return web.Response(
+            status=200 if time.monotonic() - station.touched < 20 else 503
+        )
+
+    async def index(req):
+        return web.FileResponse(Path(__file__).with_name("index.html"))
+
+    @web.middleware
+    async def ingress(request, handler):
+        if request.remote != "172.30.32.2":
+            raise web.HTTPForbidden
+        response = await handler(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    ui = web.Application(middlewares=[ingress])
+    ui.router.add_get("/", index)
+    ui.router.add_route("*", "/{action}", endpoint)
+    internal = web.Application()
+    internal.router.add_get("/health", health)
+    internal.router.add_get("/status", automation)
+    for path in ["/call", "/stop"]:
+        internal.router.add_post(path, automation)
+    for app, port in [(ui, 8099), (internal, 8098)]:
+        runner = web.AppRunner(app, access_log=None)
+        await runner.setup()
+        await web.TCPSite(runner, "0.0.0.0", port).start()
+    await station.loop()
+
+
+if __name__ == "__main__":
+    lp.api("core_disable_logs", None)()
+    asyncio.run(run())
