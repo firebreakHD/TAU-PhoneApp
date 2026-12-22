@@ -33,11 +33,39 @@ class Checks(unittest.IsolatedAsyncioTestCase):
             dict(pin="1"),
             dict(url="https://user@example.com"),
         ]:
-            with self.assertRaises(ValueError):
+            with self.assertRaises((ValueError, web.HTTPBadRequest)):
                 main.validate(part, self.s.cfg)
         cfg = main.validate(dict(mode="assist", pipe="p", pin="012345"), self.s.cfg)
         self.assertNotEqual(cfg["pin"], "012345")
         self.assertEqual(main.validate({"password": ""}, cfg)["password"], "dummy")
+
+    async def test_save_reload(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from aiohttp.test_utils import TestClient
+
+        app = web.Application()
+        app.router.add_route("*", "/{action}", main.endpoint)
+        with (
+            TemporaryDirectory() as tmp,
+            patch.object(main, "DATA", Path(tmp) / "tau.json"),
+            patch.object(main, "station", self.s),
+            patch.object(self.s, "connect"),
+        ):
+            async with TestClient(TestServer(app)) as client:
+                for pin in ("", "012345", ""):
+                    response = await client.post(
+                        "/save",
+                        json=dict(mode="assist", pipe="voice-1", pin=pin),
+                        headers={"X-Tau": "1"},
+                    )
+                    self.assertEqual(response.status, 200)
+                    state = await (await client.get("/state")).json()
+                    self.assertEqual(state["config"]["mode"], "assist")
+                    self.assertEqual(state["config"]["pipe"], "voice-1")
+                    self.assertNotIn("pin", state["config"])
+                    self.assertEqual(main.Station().cfg, self.s.cfg)
+                self.assertIn("pin", state["saved"])
 
     async def test_cancel(self):
         with patch.object(self.s, "dial") as dial:

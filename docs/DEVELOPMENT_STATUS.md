@@ -1,13 +1,15 @@
-# Version 0.1.0 · Teststand
+# Version 0.1.1 · Teststand
 
 Das Add-on ist ein Entwicklungsstand für die Abnahme mit zwei Konten. Der Dienst und das iPhone wurden in dieser Umgebung nicht angemeldet.
 
 ## Geprüft
 
+- Regressionstest mit Auflegen durch die Gegenseite beim Zuhören und erneutem Ruf auf derselben Leitung. Pipeline nach Speichern mit und ohne PIN in Chromium neu geladen. Gespeicherte Datei in neuer Stationsinstanz geprüft.
+
 - Docker-Build auf Linux amd64 aus Debian trixie-slim mit liblinphone12 5.3.105-5. Der gestartete Dienst beantwortete den Healthcheck mit 200. Der direkte Zugriff auf den Ingress-Port außerhalb des Supervisor-Proxys wurde mit 403 abgewiesen.
 - Zwei lokale Linphone-Instanzen über Loopback mit SRTP, unterschiedlichen Testtönen und Messung der Gegenrichtung. Das Testprogramm verwendet lokale UDP-Signalisierung. Der normale Dienst öffnet für SIP ausschließlich TLS und prüft das Zertifikat.
 - Eingehender Anruf mit Ansage, Audioerfassung und gemessenem 660-Hz-Echo. Ausgehender Ruf mit lokal umgeleitetem Ziel, echten DTMF-Ziffern und simulierter Sprachausgabe nach Freigabe. Die Tests ersetzen weder NAT noch die Registrierung bei Linphone. Die Bibliothek meldete u. a. fehlende Soundkarten und eine fehlende Wartemusik-Datei. Der Audiotest verwendet den Dateimodus.
-- Fünf automatisierte Prüfungen zu Konfiguration, Kontakten, Timer, HA-WebSocket und TRC-HTTP/SSE mit lokalen Testservern. Mobiler Chromium-Test der deutschen Oberfläche mit simulierten Antworten.
+- Sechs automatisierte Prüfungen zu Konfiguration, Kontakten, Timer, HA-WebSocket und TRC-HTTP/SSE mit lokalen Testservern. Mobiler Chromium-Test der deutschen Oberfläche mit simulierten Antworten.
 - Schnittstellenabgleich TRC-AI dev 6369109cba255298616cd004f17cb31fc8f9a935 und TAU-Remote main 37aa0bfb5c76512e4ac20b9bf3a47ef78d7885d0. Eigenständige Implementierung. TRC verwendet pro Gespräch eine eigene Chat-ID. Eine automatische Zuordnung zu individuellen HA-Benutzerrechten ist nicht implementiert.
 
 ## Noch ausstehend
@@ -23,7 +25,7 @@ Im Repository unter Linux mit Docker ausführen.
 
 ```sh
 docker build -t tau-phone tau_phone
-for test in check loop echo outgoing; do
+for test in check loop echo outgoing hangup; do
   docker run --rm -v "$PWD/tests:/tests:ro" -e PYTHONPATH=/app tau-phone python3 "/tests/$test.py" || exit 1
 done
 # Mit Playwright und Chromium unter /usr/bin/chromium

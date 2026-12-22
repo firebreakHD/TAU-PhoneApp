@@ -17,14 +17,18 @@
 <p id="info"></p><label>Telefon-PIN · 6 bis 10 Ziffern<input type="password" id="pin" inputmode="numeric" pattern="[0-9]{6,10}" autocomplete="new-password"></label>
 <p>Im Gespräch nach der Ansage über die Telefontastatur eingeben. Der Audiotest hat keinen Zugriff auf Assist und benötigt keine PIN.</p>
 <details><summary>Home-Assistant-Automationen</summary><label>Gemeinsamer Schlüssel der optionalen Integration<input type="password" id="key" autocomplete="new-password" pattern="[a-zA-Z0-9_\-]{32,128}"></label><p>32 bis 128 zufällige Zeichen aus Buchstaben, Ziffern, Minus oder Unterstrich.</p></details></section>
-<section><button class="primary" id="save">Speichern und verbinden</button><p>Leere Passwortfelder behalten den bisherigen Wert. Speichern startet die SIP-Anmeldung neu.</p></section></form><output id="notice"></output></main>
+<section><button class="primary" id="save">Speichern und verbinden</button><p>Leere Passwortfelder behalten den bisherigen Wert. Pipeline-Änderungen werden bei bestehender Anmeldung direkt übernommen.</p></section></form><output id="notice"></output></main>
 <script>
 const $=id=>document.getElementById(id), secrets=['password','token','key','pin']
-let cfg,ready=false,dirty=false
+let cfg,ready=false,dirty=false,hasPin=false
 function note(t){$('notice').textContent=t}
 async function request(path,data){
  const r=await fetch('./'+path,data?{method:'POST',headers:{'Content-Type':'application/json','X-Tau':'1'},body:JSON.stringify(data)}:{cache:'no-store'})
- if(!r.ok)throw Error('Eingaben, Verbindung und Leitung prüfen.')
+ if(!r.ok){
+ const detail=await r.text()
+ if(r.status==400&&detail&&!detail.startsWith('400:'))throw Error(detail)
+ throw Error(path=='save'?'Nicht gespeichert. Prüfe Kontodaten, PIN und Kontakte. Die Leitung muss frei sein.':'Eingaben, Verbindung und Leitung prüfen.')
+ }
  return r.json()
 }
 function contact(c={user:'',name:'',on:true}){
@@ -37,7 +41,7 @@ function contact(c={user:'',name:'',on:true}){
 }
 function mode(){
  $('trc').hidden=$('mode').value!='trc'
- $('info').textContent=$('mode').value=='echo'?'Audiotest aktiv. Eingehende Anrufe enden nach dem Echo.':'Verwende eine Pipeline mit eingeschränkten Berechtigungen.'
+ $('info').textContent=$('mode').value=='echo'?'Audiotest aktiv. Eingehende Anrufe enden nach dem Echo.':!hasPin?'Du kannst die Auswahl speichern. Für KI-Gespräche fehlt noch die Telefon-PIN.':'Verwende eine Pipeline mit eingeschränkten Berechtigungen.'
 }
 async function refresh(){
  let list=[],warning=''
@@ -64,7 +68,7 @@ async function poll(reset=false){
  $('status').textContent=s.status
  $('count').textContent=s.due?'Rückruf in '+Math.max(0,Math.ceil(s.due-Date.now()/1000))+' Sekunden':''
  if(reset){
- cfg=s.config
+ cfg=s.config;hasPin=s.saved.includes("pin")
  for(const k of ['user','url','profile'])$(k).value=cfg[k]
  $('auto').checked=cfg.auto
  for(const k of secrets){$(k).value='';$(k).placeholder=s.saved.includes(k)?'Gespeichert':''}
@@ -74,8 +78,8 @@ async function poll(reset=false){
  }
  $('save').disabled=!ready||s.busy
  $('echo').disabled=!ready||dirty||s.busy||!$('target').value||s.registration!=2
- $('call').disabled=$('echo').disabled||cfg.mode=='echo'
- }catch{note('Verbindung zum Add-on unterbrochen. Bitte neu laden.')}
+ $('call').disabled=$('echo').disabled||cfg.mode=='echo'||!hasPin
+ }catch{if(reset)throw Error('Speicherstand nicht abrufbar. Bitte neu laden.');note('Verbindung zum Add-on unterbrochen. Bitte neu laden.')}
 }
 $('settings').oninput=()=>dirty=true
 $('add').onclick=()=>{contact();dirty=true}
@@ -85,7 +89,13 @@ $('settings').onsubmit=async e=>{
  const m=$('mode').value
  const body={mode:m.startsWith('ha:')?'assist':m,pipe:m.startsWith('ha:')?m.slice(3):$('pipe').value,auto:$('auto').checked,contacts:[...$('contacts').children].map(r=>({name:r.children[0].value.trim(),user:r.children[1].value.trim(),on:r.querySelector('[type=checkbox]').checked}))}
  for(const k of ['user','url','profile',...secrets])body[k]=$(k).value
- try{await request('save',body);await poll(true);note('Gespeichert. Prüfe den Anmeldestatus oben.')}catch(e){note(e.message)}
+ try{
+ $('save').disabled=true
+ await request('save',body)
+ await poll(true)
+ if(cfg.mode!=body.mode||cfg.pipe!=body.pipe)throw Error('Auswahl konnte nicht bestätigt werden. Bitte neu laden.')
+ note(body.mode!='echo'&&!hasPin?'Gespeichert. KI-Gespräche bleiben bis zur PIN-Einrichtung gesperrt.':'Gespeichert. '+$('mode').selectedOptions[0].textContent)
+ }catch(e){note(e.message)}finally{$('save').disabled=false}
 }
 async function act(action,echo){
  try{await request(action,{user:$('target').value,delay:+$('delay').value,echo});note('');await poll()}catch(e){note(e.message)}
@@ -93,5 +103,5 @@ async function act(action,echo){
 $('stop').onclick=()=>act('stop',true)
 $('echo').onclick=()=>act('dial',true)
 $('call').onclick=()=>act('dial',false)
-poll(true).then(()=>setInterval(()=>poll(),1500))
+poll(true).then(()=>setInterval(()=>poll(),1500)).catch(e=>note(e.message))
 </script></html>

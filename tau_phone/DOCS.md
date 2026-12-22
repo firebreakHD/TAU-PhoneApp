@@ -13,6 +13,8 @@
 
 ## Mit der KI sprechen
 
+Die Auswahl wird unabhängig von der PIN gespeichert. Ohne hinterlegte PIN bleiben KI-Gespräche gesperrt. Zum Testen der Leitung ist weiterhin der Audiotest verfügbar.
+
 In Home Assistant zuerst einen Sprachassistenten mit STT und TTS einrichten und dort testen. Für lokale Verarbeitung zum Beispiel Whisper und Piper wählen.
 
 - **Assist** – unter Gesprächspartner die gewünschte HA-Pipeline auswählen. Die Liste kommt über die HA-WebSocket-API. Der Stern in der Telefontastatur unterbricht die Wiedergabe einer KI-Antwort. Nacheinander sprechen.

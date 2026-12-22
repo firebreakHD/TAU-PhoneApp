@@ -55,14 +55,16 @@ def validate(raw, old):
             raise ValueError
         salt = secrets.token_hex(16)
         cfg["pin"] = salt + ":" + digest(salt, raw["pin"])
-    if cfg["mode"] != "echo" and not (cfg["pin"] and cfg["pipe"]):
-        raise ValueError
+    if cfg["mode"] != "echo" and not cfg["pipe"]:
+        raise web.HTTPBadRequest(text="Bitte eine Sprachpipeline auswählen.")
     if cfg["url"] and not re.fullmatch(
         r"https?://[A-Za-z0-9._-]+(:[0-9]+)?/?", cfg["url"]
     ):
         raise ValueError
     if cfg["mode"] == "trc" and not (cfg["url"] and cfg["token"]):
-        raise ValueError
+        raise web.HTTPBadRequest(
+            text="TRC-Adresse und Chat-Token fehlen oder sind unvollständig."
+        )
     if cfg["key"] and not re.fullmatch("[A-Za-z0-9_-]{32,128}", cfg["key"]):
         raise ValueError
     return cfg
@@ -115,11 +117,14 @@ class Station:
             c["on"] and addr == c["user"] + "@" + DOMAIN for c in self.cfg["contacts"]
         )
 
+    def unlocked(self):
+        return self.cfg["mode"] != "echo" and bool(self.cfg["pin"])
+
     def dial(self, user, echo=True, message="", conversation=True):
         addr = user + "@" + DOMAIN
         if not self.allowed(addr) or self.registered() != 2 or self.busy():
             raise ValueError
-        if not echo and self.cfg["mode"] == "echo":
+        if not echo and not self.unlocked():
             raise ValueError
         self.pending = (echo, message, conversation)
         self.ringing = time.monotonic() + 42
@@ -293,6 +298,10 @@ class Station:
             call = lp.current(p.c)
             if not call:
                 if self.job:
+                    # A remote BYE cancels talk() before it can set a final status.
+                    # Preserve results from calls that already finished on their own.
+                    if not self.job.done() or self.job.cancelled():
+                        self.status = "Beendet"
                     self.job.cancel()
                     await asyncio.gather(self.job, return_exceptions=True)
                     self.job = None
@@ -301,7 +310,9 @@ class Station:
                         self.status = "Kein Gespräch zustande gekommen"
                     self.pending = None
                     self.active = False
-                    self.ringing = 0
+                    self.ringing = self.until = 0
+                    p.digits = ""
+                    p.skip = False
                     p.audio.unlink(missing_ok=True)
                     p.out.unlink(missing_ok=True)
                 continue
@@ -311,6 +322,7 @@ class Station:
                     self.pending
                     or self.timer
                     or not self.cfg["auto"]
+                    or (self.cfg["mode"] != "echo" and not self.unlocked())
                     or not self.allowed(p.remote(call))
                 ):
                     lp.terminate(p.c)
@@ -364,8 +376,14 @@ async def endpoint(req):
             tmp = DATA.with_suffix(".tmp")
             tmp.write_text(json.dumps(cfg))
             tmp.replace(DATA)
+            reconnect = (
+                not s.p
+                or s.registered() != 2
+                or any(cfg[k] != s.cfg[k] for k in ("user", "password"))
+            )
             s.cfg = cfg
-            s.connect()
+            if reconnect:
+                s.connect()
         elif action == "dial" and not s.busy():
             delay = int(body["delay"])
             if (
@@ -374,6 +392,8 @@ async def endpoint(req):
                 or not s.allowed(body["user"] + "@" + DOMAIN)
             ):
                 raise ValueError
+            if not body["echo"] and not s.unlocked():
+                raise web.HTTPBadRequest(text="Gesprächsmodus noch nicht eingerichtet.")
             if delay:
                 s.timer = asyncio.create_task(
                     s.later(body["user"], delay, body["echo"])
