@@ -13,6 +13,8 @@ textarea{width:100%;margin:5px 0 0;background:#10181f;color:white;font:inherit;b
 <small id="count"></small><div class="row"><button id="echo" class="primary">Audiotest</button><button id="call">Anrufen</button><button id="stop" class="stop">Abbrechen / Auflegen</button></div><p>Der Audiotest spielt deine Stimme zurück und ignoriert die Anrufoptionen.</p></section>
 <form id="settings"><section><h2>Linphone · sip.linphone.org</h2><div class="grid"><label>Benutzername von TAU<input autocomplete="off" id="user" required pattern="[a-z0-9._\-]+"></label><label>Passwort von TAU<input type="password" id="password" autocomplete="new-password"></label></div><p>Registrar sip:sip.linphone.org · TLS und SRTP</p>
 <label><input id="auto" type="checkbox"> Anrufe aktiver Kontakte automatisch annehmen</label>
+<label><input id="live" type="checkbox"> Beim Sprechen unterbrechen (Beta)</label>
+<p>Im Gespräch stoppt deine Stimme die Wiedergabe und beginnt eine neue Frage. Für den ersten Test den Telefonhörer verwenden. Auf Lautsprecher kann ein Echo die Wiedergabe unterbrechen.</p>
 <hr><h2>Kontakte</h2><div id="contacts"></div><button id="add" type="button">+ Kontakt hinzufügen</button><p>Nur den Benutzernamen vor @sip.linphone.org eingeben.</p></section>
 <section><h2>Gesprächspartner</h2>
 <label>Für eingehende und ausgehende Gespräche<select id="mode"></select></label>
@@ -86,6 +88,7 @@ async function poll(reset=false){
  $('pinHint').textContent=hasPin?'PIN aktiv. Zum Abschalten „Gespeicherte PIN entfernen“ auswählen und speichern.':'Leer lassen für Gespräche ohne PIN.'
  for(const k of ['user','url','profile'])$(k).value=cfg[k]
  $('auto').checked=cfg.auto
+ $('live').checked=!!cfg.live
  for(const k of secrets){$(k).value='';$(k).placeholder=s.saved.includes(k)?'Gespeichert':''}
  $('contacts').replaceChildren();cfg.contacts.forEach(contact)
  const previous=$('target').value
@@ -121,7 +124,7 @@ $('mode').onchange=mode;$('refresh').onclick=refresh
 $('settings').onsubmit=async e=>{
  e.preventDefault()
  const m=$('mode').value
- const body={mode:m.startsWith('ha:')?'assist':m,pipe:m.startsWith('ha:')?m.slice(3):$('pipe').value,auto:$('auto').checked,contacts:[...$('contacts').children].map(r=>({name:r.children[0].value.trim(),user:r.children[1].value.trim(),on:r.querySelector('[type=checkbox]').checked}))}
+ const body={mode:m.startsWith('ha:')?'assist':m,pipe:m.startsWith('ha:')?m.slice(3):$('pipe').value,auto:$('auto').checked,live:$('live').checked,contacts:[...$('contacts').children].map(r=>({name:r.children[0].value.trim(),user:r.children[1].value.trim(),on:r.querySelector('[type=checkbox]').checked}))}
  body.remove_pin=$('removePin').checked
  for(const k of ['user','url','profile',...secrets])body[k]=$(k).value
  try{

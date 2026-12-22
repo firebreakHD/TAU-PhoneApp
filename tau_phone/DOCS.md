@@ -38,3 +38,14 @@ Kontakt und Startzeit auswählen. Unter **Anrufoptionen** einen Text eingeben un
 | Fehler nach PIN | Pipeline direkt in HA testen, bei TRC zusätzlich internen Host, Chat-Rolle, Profil und Streaming prüfen. |
 
 Bei einer Fehlermeldung Uhrzeit, Richtung, Netz, Registrierungsstatus und letzte Statuszeile festhalten. Keine Passwörter, PINs oder Tokens weitergeben.
+
+## Dazwischenreden testen
+
+1. Im Add-on unter Linphone **Beim Sprechen unterbrechen (Beta)** aktivieren und speichern. Die Einstellung ist standardmäßig aus. Es ist kein Update der separaten HA-Integration nötig.
+2. Assist oder TRC wählen und ein Gespräch führen. Für den ersten Versuch Hörer oder Headset verwenden. Kein Audiotest und keine reine Ansage mit anschließendem Warten oder Auflegen.
+3. „Nenne mir zehn europäische Städte.“ Während der Antwort „Stopp, nur drei aus Österreich“ sagen. Auch während der Verarbeitung ist eine neue Eingabe möglich. Die Sterntaste bleibt als manuelle Unterbrechung verfügbar.
+4. Bei Selbstunterbrechungen den Lautsprecher ausschalten. Bei zu kurzen Sprechpausen oder störendem Hintergrundgeräusch die Beta wieder deaktivieren.
+
+Der lokale Sprachdetektor unterbricht bei erkannter Sprache. Er braucht kein bestimmtes Wort. Der Einwurf geht als neuer Gesprächsschritt an denselben Gesprächspartner. Das Add-on verwirft die bisherige lokale Ausgabe. Ein externes System kann eine bereits übermittelte Anfrage weiterverarbeiten. „Stopp“ ist keine garantierte Rücknahme einer Geräteaktion. Eine Pause von rund 650 ms kann in der Beta das Ende der Eingabe auslösen.
+
+Bei HA-Pipelines mit Streaming-Agent und passender TTS-Engine kann die Sprachausgabe nach dem Signal tts_start_streaming vor Ende der Antwort beginnen. Andernfalls wird wie bisher die fertige Antwort ausgegeben. Direktes TRC wartet auf den fertigen Antworttext. Laufende Audioübertragung an die Spracherkennung bedeutet nicht, dass die KI bereits anhand unfertiger Sätze handelt.

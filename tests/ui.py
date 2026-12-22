@@ -19,6 +19,7 @@ with sync_playwright() as pw:
         profile="jarvis",
         url="",
         auto=True,
+        live=False,
     )
     calls = []
     saved = ["password"]
@@ -59,6 +60,7 @@ with sync_playwright() as pw:
     page.select_option("#mode", "trc")
     assert page.is_visible("#trc")
     page.select_option("#mode", "ha:p")
+    page.check("#live")
     page.click("#save")
     page.wait_for_function(
         "document.querySelector('#notice').textContent.includes('Gespeichert')"
@@ -66,6 +68,7 @@ with sync_playwright() as pw:
     page.reload()
     page.wait_for_selector('#mode option[value="ha:p"]', state="attached")
     assert page.input_value("#mode") == "ha:p"
+    assert page.is_checked("#live")
     assert page.is_enabled("#call")
     assert page.is_hidden("#removePin")
     assert page.locator("#target option").count() == 2

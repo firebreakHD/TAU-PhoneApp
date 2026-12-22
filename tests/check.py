@@ -191,7 +191,8 @@ class Checks(unittest.IsolatedAsyncioTestCase):
             )
             if msg["start_stage"] == "stt":
                 assert await ws.receive_bytes() == b"\x0cabc"
-                assert await ws.receive_bytes() == b"\x0c"
+                if msg["pipeline"] != "early":
+                    assert await ws.receive_bytes() == b"\x0c"
                 await emit("stt-end", stt_output=dict(text="test"))
             if msg["end_stage"] == "tts":
                 await emit("tts-end", tts_output=dict(url="/api/tts_proxy/a.wav"))
@@ -226,6 +227,20 @@ class Checks(unittest.IsolatedAsyncioTestCase):
 
                 self.assertEqual(await a.answer((48000, stream())), b"ok")
                 self.assertEqual(events[-1]["input"]["sample_rate"], 48000)
+                cancelled = asyncio.Event()
+
+                async def endless():
+                    try:
+                        yield b"abc"
+                        await asyncio.Event().wait()
+                    finally:
+                        cancelled.set()
+
+                a.cfg["pipe"] = "early"
+                self.assertEqual(
+                    await asyncio.wait_for(a.answer((16000, endless())), 2), b"ok"
+                )
+                self.assertTrue(cancelled.is_set())
 
     async def test_trc(self):
         failed = False

@@ -3,6 +3,7 @@ from pathlib import Path
 from aiohttp import web
 import phone as lp
 import brain
+from listener import Listener
 
 DATA = Path("/data/tau.json")
 DOMAIN = "sip.linphone.org"
@@ -11,6 +12,7 @@ DEFAULT = dict(
     password="",
     contacts=[],
     auto=False,
+    live=False,
     mode="echo",
     pipe="",
     url="",
@@ -203,12 +205,61 @@ class Station:
         p = self.p
         cfg = self.cfg
 
-        async def play(audio, interruptible=False):
+        class SkipVoice(Exception):
+            pass
+
+        live = cfg["live"] and after == "conversation" and not echo
+        resume = None
+        monitor = None
+
+        def stop_audio():
+            if lp.current(p.c) == call and lp.state(call) == 8:
+                player = lp.player(call)
+                if player:
+                    lp.close(player)
+
+        async def run_turn(work):
+            # One owner for the active turn. Cancel the sender before opening
+            # the next turn so an old reply cannot play over a correction.
+            nonlocal resume, monitor
+            if not live:
+                await work
+                return
+            monitor = asyncio.Event()
+            sample_rate = lp.rate(call)
+
+            async def detect():
+                await monitor.wait()
+                return await Listener(p.audio, sample_rate).watch()
+
+            sender = asyncio.create_task(work)
+            watcher = asyncio.create_task(detect())
+            try:
+                done, _ = await asyncio.wait(
+                    (sender, watcher), return_when=asyncio.FIRST_COMPLETED
+                )
+                if watcher in done:
+                    resume = watcher.result()
+                    stop_audio()
+                    self.status = "Unterbrochen"
+                else:
+                    try:
+                        await sender
+                    except SkipVoice:
+                        pass
+            finally:
+                for task in (sender, watcher):
+                    task.cancel()
+                await asyncio.gather(sender, watcher, return_exceptions=True)
+
+        async def play(audio, interruptible=False, segment=False):
             if lp.current(p.c) != call or lp.state(call) != 8:
                 raise RuntimeError
+            if monitor:
+                monitor.set()
             duration = p.speak(call, audio)
             p.skip = False
-            stop = time.monotonic() + duration + 0.42
+            stop = time.monotonic() + duration + (0.045 if segment else 0.42)
             while time.monotonic() < stop:
                 await asyncio.sleep(0.075)
                 if interruptible and p.skip:
@@ -216,12 +267,15 @@ class Station:
                         player = lp.player(call)
                         if player:
                             lp.close(player)
+                    if segment:
+                        raise SkipVoice
                     break
 
         async def say(text):
             await play(await brain.prompt(text))
 
         async def chunks(seconds, exact=False):
+            nonlocal resume
             self.status = "Hört zu"
             sr = lp.rate(call)
             if sr not in (8000, 12000, 16000, 24000, 32000, 44100, 48000):
@@ -229,18 +283,31 @@ class Station:
             begin = time.monotonic()
             voice = 0
             with p.audio.open("rb") as file:
-                file.seek(0, 2)
+                if resume is not None:
+                    file.seek(resume)
+                    resume = None
+                else:
+                    file.seek(0, 2)
                 while time.monotonic() - begin < seconds:
-                    await asyncio.sleep(0.08)
+                    await asyncio.sleep(0.03 if live else 0.08)
                     chunk = file.read()
                     if chunk:
-                        yield chunk
+                        for i in range(0, len(chunk), sr // 5):
+                            yield chunk[i : i + sr // 5]
                     if loud(chunk):
                         voice = time.monotonic()
-                    if voice and not exact and time.monotonic() - voice > 1:
+                    if live and not voice and time.monotonic() - begin > 14:
+                        break
+                    if (
+                        voice
+                        and not exact
+                        and time.monotonic() - voice > (0.65 if live else 1)
+                    ):
                         break
             if not exact:
                 self.status = "Verarbeitet Antwort"
+                if monitor:
+                    monitor.set()
 
         try:
             if lp.encryption(lp.params(call)) != 1:
@@ -285,11 +352,28 @@ class Station:
                     self.status = "PIN abgelehnt"
                     return
             agent = brain.Brain(cfg)
-            if message:
-                self.status = "Spricht Nachricht"
-                await play(await agent.run("tts", "tts", message))
-            elif after == "conversation":
-                await say("Hallo, ich höre zu.")
+            if live:
+
+                async def segment(data):
+                    self.status = "Spricht"
+                    await play(data, True, True)
+
+                agent.play_stream = segment
+
+                def processing():
+                    self.status = "Verarbeitet Antwort"
+                    monitor.set()
+
+                agent.on_stt_end = processing
+
+            async def opening():
+                if message:
+                    self.status = "Spricht Nachricht"
+                    await play(await agent.run("tts", "tts", message), live)
+                elif after == "conversation":
+                    await play(await brain.prompt("Hallo, ich höre zu."), live)
+
+            await run_turn(opening())
             if after == "wait":
                 self.status = "Wartet auf Auflegen"
                 # A remote BYE, local stop or the call deadline cancels this job.
@@ -300,7 +384,7 @@ class Station:
                         break
                     sr = lp.rate(call)
                     # Start immediately so speech during the HA websocket handshake is buffered.
-                    stream = chunks(14)
+                    stream = chunks(35 if live else 14)
                     first = await anext(stream, None)
                     if not first:
                         break
@@ -310,12 +394,16 @@ class Station:
                         async for part in stream:
                             yield part
 
-                    try:
-                        audio = await agent.answer((sr, speech()))
-                    finally:
-                        await stream.aclose()
-                    self.status = "Spricht"
-                    await play(audio, True)
+                    async def respond():
+                        try:
+                            audio = await agent.answer((sr, speech()))
+                        finally:
+                            await stream.aclose()
+                        if audio is not None:
+                            self.status = "Spricht"
+                            await play(audio, True)
+
+                    await run_turn(respond())
             self.status = "Gespräch beendet"
         except Exception as e:
             self.status = "Gesprächsfehler · " + self.status + " · " + type(e).__name__

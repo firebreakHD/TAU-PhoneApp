@@ -1,3 +1,9 @@
+## 0.4.0
+
+- Option „Beim Sprechen unterbrechen (Beta)“ für Assist- und TRC-Gespräche. Die Erkennung läuft lokal und puffert den Anfang des Einwurfs.
+- Die Assist-Verbindung liest Ereignisse bereits beim Senden von Sprache. Unterstützte Pipelines können die Antwort früher abspielen.
+- Nur das Add-on aktualisieren. Für erste Tests ein Headset oder den Telefonhörer verwenden.
+
 ## 0.3.0
 
 - Anrufoptionen mit Ansage, Kontakt, Startzeit und Auswahl des Verhaltens nach der Ansage.
