@@ -25,6 +25,16 @@ class Checks(unittest.IsolatedAsyncioTestCase):
         for user in ["one@invalid", "two@sip.linphone.org", "none@sip.linphone.org"]:
             self.assertFalse(self.s.allowed(user))
 
+    def test_options(self):
+        options = self.s.options()
+        self.assertEqual([o["label"] for o in options], ["A"])
+        ref = options[0]["value"]
+        self.s.cfg["contacts"][0]["name"] = "New"
+        self.assertEqual(self.s.resolve(ref), "one")
+        self.s.cfg["contacts"][0]["on"] = False
+        with self.assertRaises(web.HTTPBadRequest):
+            self.s.resolve(ref)
+
     def test_config(self):
         for part in [
             dict(user="a\nb"),
@@ -80,6 +90,8 @@ class Checks(unittest.IsolatedAsyncioTestCase):
 
         app = web.Application()
         app.router.add_post("/call", main.automation)
+        app.router.add_get("/contacts", main.automation)
+        app.router.add_post("/{action}", main.endpoint)
         self.s.cfg.update(mode="assist", pipe="voice", key="k" * 64)
         with (
             patch.object(main, "station", self.s),
@@ -98,11 +110,29 @@ class Checks(unittest.IsolatedAsyncioTestCase):
                         )
                     ).status
 
+                assert (await client.get("/contacts")).status == 403
+                options = await (
+                    await client.get(
+                        "/contacts", headers={"Authorization": "Bearer " + "k" * 64}
+                    )
+                ).json()
+                assert options == self.s.options()
                 for name in ("B", "unknown"):
                     self.assertEqual(await send(name), 400)
                 self.assertEqual(await send(after="hangup"), 400)
                 dial.assert_not_called()
+                assert await send(options[0]["value"]) == 200
+                dial.assert_called_with("one", False, "", "conversation")
                 for mode in ("wait", "hangup", "conversation"):
+                    response = await client.post(
+                        "/dial",
+                        json=dict(
+                            echo=False, delay=0, user="one", message="Hi", after=mode
+                        ),
+                        headers={"X-Tau": "1"},
+                    )
+                    assert response.status == 200
+                    dial.assert_called_with("one", False, "Hi", mode)
                     self.assertEqual(await send(after=mode, message="Hallo"), 200)
                     dial.assert_called_with("one", False, "Hallo", mode)
                 self.assertEqual(
@@ -121,7 +151,9 @@ class Checks(unittest.IsolatedAsyncioTestCase):
             dial.assert_not_called()
             self.assertFalse(self.s.busy())
             await self.s.later("one", 0.01, True)
-            dial.assert_called_once_with("one", True)
+            dial.assert_called_once_with("one", True, "", "conversation")
+            await self.s.later("one", 0.01, False, "Hinweis", "wait")
+            dial.assert_called_with("one", False, "Hinweis", "wait")
 
     async def test_pipeline(self):
         events = []

@@ -21,6 +21,10 @@ In Home Assistant zuerst einen Sprachassistenten mit STT und TTS einrichten und 
 - **TRC / TAU** – zusätzlich die Sprachpipeline für STT/TTS, die interne TRC-Basisadresse samt Port, den Chat-Token und das Profil angeben. Beispiel für das Adressformat `http://interner-host:8099`. Im Zweifel den tatsächlichen Hostnamen der TRC-App verwenden. Direkter TRC-Betrieb verwendet den Wissensmodus. Für die bestehende TRC-Conversation-Integration eine HA-Pipeline mit diesem Agenten wählen.
 - Telefon-PIN leer lassen oder optional 6 bis 10 Ziffern setzen und speichern. Für eine vorhandene PIN „Gespeicherte PIN entfernen“ auswählen und speichern. Nach der Registrierung am iPhone TAU anrufen oder **Gespräch starten** drücken. Falls aktiviert, PIN nach der Ansage zügig auf der Telefontastatur eingeben. Kein # erforderlich. Drei Fehlversuche innerhalb von fünf Minuten sperren Gespräche vorübergehend. Nach der Begrüßung kurz sprechen, Antwort abwarten, Folgefrage stellen. Beenden mit Auflegen. **Audiotest** führt immer nur den Test aus.
 
+## Anrufoptionen
+
+Kontakt und Startzeit auswählen. Unter **Anrufoptionen** einen Text eingeben und das Verhalten nach der Ansage auswählen. **Gespräch führen** öffnet den Dialog. **Auf das Auflegen warten** hält die Verbindung ohne Spracherkennung bis zum Auflegen oder zum Vier-Minuten-Limit. **Direkt auflegen** erfordert einen Text und beendet den Anruf nach dessen Wiedergabe. **Anrufen** verwendet diese Einstellungen auch bei späterem Start. **Audiotest** bleibt davon unabhängig.
+
 ## Störungen eingrenzen
 
 | Beobachtung | Prüfen |

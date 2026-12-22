@@ -4,10 +4,12 @@ call:
   fields:
     contact:
       name: Kontakt
-      description: Eindeutiger Anzeigename oder Linphone-Benutzername ohne Domain.
+      description: Aktiven Kontakt aus TAU Phone auswählen.
       required: true
       selector:
-        text:
+        select:
+          mode: dropdown
+          options: []
     message:
       name: Ansage
       description: Optionaler Text mit bis zu 600 Zeichen.
@@ -15,10 +17,12 @@ call:
         text:
           multiline: true
     after:
+      required: true
       name: Nach der Ansage
       default: conversation
       selector:
         select:
+          mode: dropdown
           options:
             - label: Auf eine Antwort hören und Gespräch führen
               value: conversation

@@ -123,6 +123,21 @@ class Station:
             c["on"] and addr == c["user"] + "@" + DOMAIN for c in self.cfg["contacts"]
         )
 
+    def contact_id(self, c):
+        return "tau:" + hashlib.sha256(c["user"].encode()).hexdigest()[:32]
+
+    def options(self):
+        active = [c for c in self.cfg["contacts"] if c["on"]]
+        names = [c["name"].strip().casefold() for c in active]
+        options = []
+        for c in active:
+            label = c["name"].strip()
+            value = self.contact_id(c)
+            if names.count(label.casefold()) > 1:
+                label += f" · {value[-6:]}"
+            options.append(dict(label=label, value=value))
+        return options
+
     def resolve(self, contact):
         if not isinstance(contact, str) or not contact.strip():
             raise ValueError
@@ -130,7 +145,11 @@ class Station:
         matches = [
             c
             for c in self.cfg["contacts"]
-            if ref in (c["user"].casefold(), c["name"].strip().casefold())
+            if (
+                ref == self.contact_id(c)
+                if ref.startswith("tau:")
+                else ref in (c["user"].casefold(), c["name"].strip().casefold())
+            )
         ]
         if len(matches) != 1 or not matches[0]["on"]:
             raise web.HTTPBadRequest(text="Kontakt unbekannt, inaktiv oder mehrdeutig.")
@@ -157,12 +176,12 @@ class Station:
             self.job or self.timer or self.pending or (self.p and lp.current(self.p.c))
         )
 
-    async def later(self, user, seconds, echo):
+    async def later(self, user, seconds, echo, message="", after="conversation"):
         self.due = time.time() + seconds
         try:
             await asyncio.sleep(seconds)
             self.timer = None
-            self.dial(user, echo)
+            self.dial(user, echo, message, after)
         except ValueError:
             self.status = "Rückruf ausgefallen · Registrierung oder Leitung prüfen"
         finally:
@@ -419,17 +438,36 @@ async def endpoint(req):
                 raise ValueError
             if not body["echo"] and not s.unlocked():
                 raise web.HTTPBadRequest(text="Gesprächsmodus noch nicht eingerichtet.")
+            message, after = (
+                ("", "conversation") if body["echo"] else call_options(body)
+            )
             if delay:
                 s.timer = asyncio.create_task(
-                    s.later(body["user"], delay, body["echo"])
+                    s.later(body["user"], delay, body["echo"], message, after)
                 )
             else:
-                s.dial(body["user"], body["echo"])
+                s.dial(body["user"], body["echo"], message, after)
         else:
             raise ValueError
     except (ValueError, TypeError, KeyError):
         raise web.HTTPBadRequest
     return web.json_response({"ok": True})
+
+
+def call_options(body):
+    message = body.get("message", "")
+    after = body.get(
+        "after", "conversation" if body.get("conversation", True) else "hangup"
+    )
+    if (
+        after not in ("conversation", "wait", "hangup")
+        or not isinstance(message, str)
+        or len(message) > 600
+    ):
+        raise web.HTTPBadRequest(text="Ungültiger Modus oder Nachricht zu lang.")
+    if after == "hangup" and not message.strip():
+        raise web.HTTPBadRequest(text="Für die Ansage fehlt der Text.")
+    return message.strip(), after
 
 
 async def automation(req):
@@ -438,6 +476,8 @@ async def automation(req):
         req.headers.get("Authorization", ""), "Bearer " + s.cfg["key"]
     ):
         raise web.HTTPForbidden
+    if req.path == "/contacts":
+        return web.json_response(s.options())
     if req.method == "GET":
         return web.json_response(
             dict(status=s.status, busy=s.busy(), registered=s.registered() == 2)
@@ -448,20 +488,7 @@ async def automation(req):
     else:
         try:
             user = s.resolve(body["contact"])
-            message = body.get("message", "")
-            after = body.get(
-                "after", "conversation" if body.get("conversation", True) else "hangup"
-            )
-            if (
-                after not in ("conversation", "wait", "hangup")
-                or not isinstance(message, str)
-                or len(message) > 600
-            ):
-                raise web.HTTPBadRequest(
-                    text="Ungültiger Modus oder Nachricht zu lang."
-                )
-            if after == "hangup" and not message.strip():
-                raise web.HTTPBadRequest(text="Für die Ansage fehlt der Text.")
+            message, after = call_options(body)
             if not s.unlocked():
                 raise web.HTTPConflict(
                     text="Zuerst Assist oder TRC mit Sprachpipeline auswählen."
@@ -502,6 +529,7 @@ async def run():
     internal = web.Application()
     internal.router.add_get("/health", health)
     internal.router.add_get("/status", automation)
+    internal.router.add_get("/contacts", automation)
     for path in ["/call", "/stop"]:
         internal.router.add_post(path, automation)
     for app, port in [(ui, 8099), (internal, 8098)]:

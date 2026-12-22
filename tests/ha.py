@@ -19,10 +19,13 @@ async def run():
         await network.async_setup(hass, {})
         key = "z" * 40
         requests = []
+        contacts = [dict(label="Test Person", value="tau:abc")]
 
         async def handler(req):
             if req.headers.get("Authorization") != "Bearer " + key:
                 raise web.HTTPForbidden
+            if req.path == "/contacts":
+                return web.json_response(contacts)
             if req.path == "/status":
                 return web.json_response({"registered": True})
             requests.append((req.path, await req.json()))
@@ -44,13 +47,42 @@ async def run():
             result = await flow.async_step_user(settings)
             assert result["data"] == settings
             entry = SimpleNamespace(data=settings)
-            assert await tau_phone.async_setup_entry(hass, entry)
+            from unittest.mock import patch
+
+            with patch.object(
+                tau_phone,
+                "async_track_time_interval",
+                wraps=tau_phone.async_track_time_interval,
+            ) as tracker:
+                assert await tau_phone.async_setup_entry(hass, entry)
+                refresh = tracker.call_args.args[1]
+            from homeassistant.helpers.service import (
+                async_get_cached_service_description,
+            )
+
+            fields = async_get_cached_service_description(hass, "tau_phone", "call")[
+                "fields"
+            ]
+            assert fields["contact"]["selector"]["select"]["options"] == contacts
+            assert len(fields["after"]["selector"]["select"]["options"]) == 3
+            from homeassistant.helpers.selector import SelectSelector
+
+            assert (
+                SelectSelector(fields["contact"]["selector"]["select"])("tau:abc")
+                == "tau:abc"
+            )
+            contacts.append(dict(label="Second", value="tau:def"))
+            await refresh(object())
+            updated = async_get_cached_service_description(hass, "tau_phone", "call")[
+                "fields"
+            ]
+            assert updated["contact"]["selector"]["select"]["options"] == contacts
             status = await hass.services.async_call(
                 "tau_phone", "status", {}, blocking=True, return_response=True
             )
             assert status["registered"]
             for mode in ("wait", "hangup", "conversation"):
-                data = dict(contact="Test Person", message="Test", after=mode)
+                data = dict(contact=contacts[0]["value"], message="Test", after=mode)
                 await hass.services.async_call("tau_phone", "call", data, blocking=True)
                 assert requests[-1] == ("/call", data)
             await hass.services.async_call("tau_phone", "stop", {}, blocking=True)

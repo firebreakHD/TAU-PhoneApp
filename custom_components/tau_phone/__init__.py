@@ -1,6 +1,12 @@
 """Optional local HA actions. Only administrators can initiate calls."""
 
 import aiohttp, asyncio
+from datetime import timedelta
+from pathlib import Path
+from copy import deepcopy
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.service import async_set_service_schema
+from homeassistant.util.yaml import load_yaml
 import voluptuous as vol
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -26,24 +32,25 @@ CONFIG_SCHEMA = vol.Schema(
 
 async def async_setup(hass, config):
     if DOMAIN in config:
-        register(hass, config[DOMAIN])
+        await register(hass, config[DOMAIN])
     return True
 
 
 async def async_setup_entry(hass, entry):
     if hass.services.has_service(DOMAIN, "call"):
         raise HomeAssistantError("TAU Phone ist bereits über YAML eingerichtet.")
-    register(hass, entry.data)
+    await register(hass, entry.data)
     return True
 
 
 async def async_unload_entry(hass, entry):
+    hass.data.pop(DOMAIN)()
     for name in ("call", "stop", "status"):
         hass.services.async_remove(DOMAIN, name)
     return True
 
 
-def register(hass, settings):
+async def register(hass, settings):
     session = async_get_clientsession(hass)
 
     async def handler(call):
@@ -95,4 +102,40 @@ def register(hass, settings):
         schema=vol.Schema({}),
         supports_response=SupportsResponse.ONLY,
     )
-    return True
+    description = (
+        await hass.async_add_executor_job(
+            load_yaml, str(Path(__file__).with_name("services.yaml"))
+        )
+    )["call"]
+    previous = None
+
+    async def refresh(now=None):
+        nonlocal previous
+        try:
+            async with session.get(
+                "http://" + settings["host"] + ":8098/contacts",
+                headers={"Authorization": "Bearer " + settings["key"]},
+                allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(total=5),
+            ) as response:
+                if response.status != 200:
+                    return
+                options = await response.json()
+        except (aiohttp.ClientError, TimeoutError, ValueError):
+            return
+        if (
+            not isinstance(options, list)
+            or options == previous
+            or (now is not None and hass.data.get(DOMAIN) is not cancel)
+        ):
+            return
+        schema = deepcopy(description)
+        schema["fields"]["contact"]["selector"] = {
+            "select": {"mode": "dropdown", "options": options}
+        }
+        async_set_service_schema(hass, DOMAIN, "call", schema)
+        previous = options
+
+    cancel = async_track_time_interval(hass, refresh, timedelta(seconds=30))
+    hass.data[DOMAIN] = cancel
+    await refresh()

@@ -1,3 +1,8 @@
+## 0.3.0
+
+- Anrufoptionen mit Ansage, Kontakt, Startzeit und Auswahl des Verhaltens nach der Ansage.
+- Dynamische Kontaktliste im Home-Assistant-Aktionseditor. Dafür auch die Integration auf 0.3.0 aktualisieren und Home Assistant Core neu starten.
+
 ## 0.2.0
 
 - Eine leere Telefon-PIN erlaubt KI-Anrufe mit aktiven Kontakten. Eine vorhandene PIN lässt sich ausdrücklich entfernen.

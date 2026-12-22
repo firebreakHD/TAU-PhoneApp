@@ -1,4 +1,4 @@
-# Version 0.2.0 · Teststand
+# Version 0.3.0 · Teststand
 
 Das Add-on ist ein Entwicklungsstand für die Abnahme mit zwei Konten. Der Dienst und das iPhone wurden in dieser Umgebung nicht angemeldet.
 
@@ -9,7 +9,7 @@ Das Add-on ist ein Entwicklungsstand für die Abnahme mit zwei Konten. Der Diens
 - Docker-Build auf Linux amd64 aus Debian trixie-slim mit liblinphone12 5.3.105-5. Der gestartete Dienst beantwortete den Healthcheck mit 200. Der direkte Zugriff auf den Ingress-Port außerhalb des Supervisor-Proxys wurde mit 403 abgewiesen.
 - Zwei lokale Linphone-Instanzen über Loopback mit SRTP, unterschiedlichen Testtönen und Messung der Gegenrichtung. Das Testprogramm verwendet lokale UDP-Signalisierung. Der normale Dienst öffnet für SIP ausschließlich TLS und prüft das Zertifikat.
 - Eingehender Anruf mit Ansage, Audioerfassung und gemessenem 660-Hz-Echo. Ausgehender Ruf mit lokal umgeleitetem Ziel, echten DTMF-Ziffern und simulierter Sprachausgabe nach Freigabe. Die Tests ersetzen weder NAT noch die Registrierung bei Linphone. Die Bibliothek meldete u. a. fehlende Soundkarten und eine fehlende Wartemusik-Datei. Der Audiotest verwendet den Dateimodus.
-- Sieben automatisierte Prüfungen zu Konfiguration, Kontakten, Timer, HA-WebSocket und TRC-HTTP/SSE mit lokalen Testservern. Mobiler Chromium-Test der deutschen Oberfläche mit simulierten Antworten.
+- Acht automatisierte Prüfungen zu Konfiguration, Kontakten, Timer, HA-WebSocket und TRC-HTTP/SSE mit lokalen Testservern. Mobiler Chromium-Test der deutschen Oberfläche mit simulierten Antworten.
 - Schnittstellenabgleich TRC-AI dev 6369109cba255298616cd004f17cb31fc8f9a935 und TAU-Remote main 37aa0bfb5c76512e4ac20b9bf3a47ef78d7885d0. Eigenständige Implementierung. TRC verwendet pro Gespräch eine eigene Chat-ID. Eine automatische Zuordnung zu individuellen HA-Benutzerrechten ist nicht implementiert.
 
 ## Noch ausstehend
@@ -32,8 +32,12 @@ done
 python3 tests/ui.py
 ```
 
-## Aktionen in 0.2.0
+## Aktionen in 0.3.0
 
 - HA Core 2026.2.3 in einer Python-3.13-Testumgebung mit lokalem HTTP-Testserver. Der Test ruft den Einrichtungsschritt auf, registriert die Aktionen, sendet alle drei Modi, fragt den Status ab, legt auf und entlädt die Integration. Ausführen mit `PYTHONPATH=. python3 tests/ha.py` in einer Umgebung mit Home Assistant Core.
 - Separat wurde die tatsächliche HTTP-Schnittstelle mit simulierter Wahlfunktion geprüft. Unberechtigte Aufrufe, unbekannte, doppelte und deaktivierte Kontakte werden abgewiesen.
 - Lokale SRTP-Anrufe mit simuliertem TTS für alle drei Modi. Beim Warten erfolgt kein Aufruf der Spracherkennung. Der Auflege-Test erreicht bei Assist und TRC ohne PIN den Status „Hört zu“. Echte Antworten über das Mobilfunknetz und den installierten HAOS-Server bleiben zu prüfen.
+
+## Auswahl in 0.3.0
+
+Mobiles Chromium mit simulierten API-Antworten prüft die Auswahl des zweiten aktiven Kontakts, alle drei Modi und das Pflichtfeld bei direktem Auflegen. HA Core 2026.2.3 prüft das dynamische Aktionsschema, die Auswahlkennung und die Aktualisierung über einen lokalen HTTP-Testserver. Die tatsächliche Anzeige im HA-Frontend der Zielinstallation ist offen.

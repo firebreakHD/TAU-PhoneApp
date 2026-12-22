@@ -8,7 +8,11 @@ with sync_playwright() as pw:
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     config = dict(
-        contacts=[dict(name="Test", on=True, user="test")],
+        contacts=[
+            dict(name="Test", on=True, user="test"),
+            dict(name="Other", on=True, user="other"),
+            dict(name="Off", on=False, user="off"),
+        ],
         mode="echo",
         pipe="",
         user="agent",
@@ -64,6 +68,20 @@ with sync_playwright() as pw:
     assert page.input_value("#mode") == "ha:p"
     assert page.is_enabled("#call")
     assert page.is_hidden("#removePin")
+    assert page.locator("#target option").count() == 2
+    page.select_option("#target", "other")
+    page.select_option("#after", "hangup")
+    n = len(calls)
+    page.click("#call")
+    assert len(calls) == n
+    page.fill("#message", "Hallo")
+    for mode in ("wait", "conversation", "hangup"):
+        page.select_option("#after", mode)
+        with page.expect_response("**/dial"):
+            page.click("#call")
+        assert calls[-1] == dict(
+            user="other", echo=False, delay=0, after=mode, message="Hallo"
+        )
     page.fill("#pin", "123456")
     page.click("#save")
     page.wait_for_timeout(200)
@@ -77,7 +95,7 @@ with sync_playwright() as pw:
     page.wait_for_selector("#removePin", state="hidden", timeout=4000)
     assert calls[-1]["remove_pin"] and page.is_enabled("#call")
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-    page.click("summary")
+    page.click("#settings summary")
     page.click("#generate")
     assert len(page.input_value("#key")) == 64
     page.click("#reveal")

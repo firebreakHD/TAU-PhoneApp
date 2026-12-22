@@ -1,4 +1,4 @@
-# TAU Phone · 0.2.0
+# TAU Phone · 0.3.0
 
 Experimentelles Home-Assistant-OS-Add-on für amd64. Der Dienst arbeitet als eigener Linphone-Teilnehmer mit TLS, SRTP, einem zeitbegrenzten Audiotest und wählbarer Anbindung an Assist oder TRC. Die iOS-App und der Dienst von Linphone übernehmen die Zustellung unterwegs. Die lokale Telefonie wurde in Containern geprüft. Die reale Registrierung, iPhone-Zustellung und HAOS-Installation stehen noch aus.
 

@@ -1,5 +1,5 @@
 name: TAU Phone
-version: "0.2.0"
+version: "0.3.0"
 slug: tau_phone
 description: Linphone-Anrufe mit lokalem Audiotest, Assist und TRC
 arch: [amd64]
