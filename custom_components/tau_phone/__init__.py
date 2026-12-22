@@ -25,7 +25,25 @@ CONFIG_SCHEMA = vol.Schema(
 
 
 async def async_setup(hass, config):
-    settings = config[DOMAIN]
+    if DOMAIN in config:
+        register(hass, config[DOMAIN])
+    return True
+
+
+async def async_setup_entry(hass, entry):
+    if hass.services.has_service(DOMAIN, "call"):
+        raise HomeAssistantError("TAU Phone ist bereits über YAML eingerichtet.")
+    register(hass, entry.data)
+    return True
+
+
+async def async_unload_entry(hass, entry):
+    for name in ("call", "stop", "status"):
+        hass.services.async_remove(DOMAIN, name)
+    return True
+
+
+def register(hass, settings):
     session = async_get_clientsession(hass)
 
     async def handler(call):
@@ -40,7 +58,11 @@ async def async_setup(hass, config):
                 timeout=aiohttp.ClientTimeout(total=6),
             ) as response:
                 if response.status != 200:
-                    raise HomeAssistantError("TAU Phone hat die Anfrage abgelehnt.")
+                    if response.status in (400, 409):
+                        raise HomeAssistantError((await response.text())[:160])
+                    raise HomeAssistantError(
+                        "TAU Phone hat die Anfrage abgelehnt. Schlüssel prüfen."
+                    )
                 data = await response.json()
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise HomeAssistantError("TAU Phone nicht erreichbar") from err
@@ -57,11 +79,10 @@ async def async_setup(hass, config):
         handler,
         schema=vol.Schema(
             {
-                vol.Required("contact"): vol.All(
-                    str, vol.Match(r"^[a-z0-9_.-]{1,64}$")
-                ),
+                vol.Required("contact"): vol.All(str, vol.Length(min=1, max=128)),
                 vol.Optional("message", default=""): vol.All(str, vol.Length(max=600)),
-                vol.Optional("conversation", default=True): cv.boolean,
+                vol.Optional("conversation"): cv.boolean,
+                vol.Optional("after"): vol.In(("conversation", "hangup", "wait")),
             }
         ),
     )

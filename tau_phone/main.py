@@ -50,6 +50,12 @@ def validate(raw, old):
         ):
             raise ValueError
         users.add(c["user"])
+    if raw.get("remove_pin") is True:
+        if raw.get("pin"):
+            raise web.HTTPBadRequest(
+                text="PIN ändern oder entfernen, bitte nur eine Option wählen."
+            )
+        cfg["pin"] = ""
     if raw.get("pin"):
         if not re.fullmatch("[0-9]{6,10}", raw["pin"]):
             raise ValueError
@@ -117,16 +123,29 @@ class Station:
             c["on"] and addr == c["user"] + "@" + DOMAIN for c in self.cfg["contacts"]
         )
 
-    def unlocked(self):
-        return self.cfg["mode"] != "echo" and bool(self.cfg["pin"])
+    def resolve(self, contact):
+        if not isinstance(contact, str) or not contact.strip():
+            raise ValueError
+        ref = contact.strip().casefold()
+        matches = [
+            c
+            for c in self.cfg["contacts"]
+            if ref in (c["user"].casefold(), c["name"].strip().casefold())
+        ]
+        if len(matches) != 1 or not matches[0]["on"]:
+            raise web.HTTPBadRequest(text="Kontakt unbekannt, inaktiv oder mehrdeutig.")
+        return matches[0]["user"]
 
-    def dial(self, user, echo=True, message="", conversation=True):
+    def unlocked(self):
+        return self.cfg["mode"] != "echo" and bool(self.cfg["pipe"])
+
+    def dial(self, user, echo=True, message="", after="conversation"):
         addr = user + "@" + DOMAIN
         if not self.allowed(addr) or self.registered() != 2 or self.busy():
             raise ValueError
         if not echo and not self.unlocked():
             raise ValueError
-        self.pending = (echo, message, conversation)
+        self.pending = (echo, message, after)
         self.ringing = time.monotonic() + 42
         if not lp.invite(self.p.c, ("sip:" + addr).encode()):
             self.pending = None
@@ -161,7 +180,7 @@ class Station:
             lp.terminate(self.p.c)
         self.status = "Beendet"
 
-    async def talk(self, call, echo, message, conversation):
+    async def talk(self, call, echo, message, after):
         p = self.p
         cfg = self.cfg
 
@@ -221,36 +240,42 @@ class Station:
                     await say("Kein Sprachsignal erkannt.")
                     self.status = "Kein Sprachsignal"
                 return
-            now = time.monotonic()
-            self.failures = [x for x in self.failures if now - x < 300]
-            if len(self.failures) >= 3:
-                self.status = "PIN für fünf Minuten gesperrt"
-                return
-            self.status = "Wartet auf PIN"
-            p.digits = ""
-            await say("Bitte PIN eingeben und kurz warten.")
-            deadline = time.monotonic() + 18
-            previous = ""
-            while time.monotonic() < deadline:
-                if p.digits != previous:
-                    previous = p.digits
-                    changed = time.monotonic()
-                if len(previous) >= 6 and time.monotonic() - changed > 1.5:
-                    break
-                await asyncio.sleep(0.1)
-            salt, expected = cfg["pin"].split(":")
-            if not hmac.compare_digest(
-                expected, await asyncio.to_thread(digest, salt, p.digits)
-            ):
-                self.failures.append(time.monotonic())
-                self.status = "PIN abgelehnt"
-                return
+            if cfg["pin"]:
+                now = time.monotonic()
+                self.failures = [x for x in self.failures if now - x < 300]
+                if len(self.failures) >= 3:
+                    self.status = "PIN für fünf Minuten gesperrt"
+                    return
+                self.status = "Wartet auf PIN"
+                p.digits = ""
+                await say("Bitte PIN eingeben und kurz warten.")
+                deadline = time.monotonic() + 18
+                previous = ""
+                while time.monotonic() < deadline:
+                    if p.digits != previous:
+                        previous = p.digits
+                        changed = time.monotonic()
+                    if len(previous) >= 6 and time.monotonic() - changed > 1.5:
+                        break
+                    await asyncio.sleep(0.1)
+                salt, expected = cfg["pin"].split(":")
+                if not hmac.compare_digest(
+                    expected, await asyncio.to_thread(digest, salt, p.digits)
+                ):
+                    self.failures.append(time.monotonic())
+                    self.status = "PIN abgelehnt"
+                    return
             agent = brain.Brain(cfg)
             if message:
+                self.status = "Spricht Nachricht"
                 await play(await agent.run("tts", "tts", message))
-            else:
+            elif after == "conversation":
                 await say("Hallo, ich höre zu.")
-            if conversation:
+            if after == "wait":
+                self.status = "Wartet auf Auflegen"
+                # A remote BYE, local stop or the call deadline cancels this job.
+                await asyncio.Event().wait()
+            if after == "conversation":
                 while True:
                     if lp.current(p.c) != call or lp.state(call) != 8:
                         break
@@ -327,7 +352,7 @@ class Station:
                 ):
                     lp.terminate(p.c)
                     continue
-                self.pending = (self.cfg["mode"] == "echo", "", True)
+                self.pending = (self.cfg["mode"] == "echo", "", "conversation")
                 self.ringing = now + 35
                 lp.accept(call)
             elif st == 8 and not self.job:
@@ -422,7 +447,30 @@ async def automation(req):
         s.stop()
     else:
         try:
-            s.dial(body["contact"], False, body["message"][:600], body["conversation"])
+            user = s.resolve(body["contact"])
+            message = body.get("message", "")
+            after = body.get(
+                "after", "conversation" if body.get("conversation", True) else "hangup"
+            )
+            if (
+                after not in ("conversation", "wait", "hangup")
+                or not isinstance(message, str)
+                or len(message) > 600
+            ):
+                raise web.HTTPBadRequest(
+                    text="Ungültiger Modus oder Nachricht zu lang."
+                )
+            if after == "hangup" and not message.strip():
+                raise web.HTTPBadRequest(text="Für die Ansage fehlt der Text.")
+            if not s.unlocked():
+                raise web.HTTPConflict(
+                    text="Zuerst Assist oder TRC mit Sprachpipeline auswählen."
+                )
+            if s.busy():
+                raise web.HTTPConflict(text="Leitung belegt.")
+            if s.registered() != 2:
+                raise web.HTTPConflict(text="SIP ist nicht registriert.")
+            s.dial(user, False, message.strip(), after)
         except (ValueError, TypeError, KeyError):
             raise web.HTTPConflict
     return web.json_response({"ok": True})

@@ -13,13 +13,13 @@
 
 ## Mit der KI sprechen
 
-Die Auswahl wird unabhängig von der PIN gespeichert. Ohne hinterlegte PIN bleiben KI-Gespräche gesperrt. Zum Testen der Leitung ist weiterhin der Audiotest verfügbar.
+Die Auswahl wird unabhängig von der PIN gespeichert. Ohne hinterlegte PIN starten KI-Gespräche direkt. Die Adresse eines aktiven Kontakts kann gefälscht werden. Keine sensiblen Geräte oder Daten freigeben. Zum Testen der Leitung ist weiterhin der Audiotest verfügbar.
 
 In Home Assistant zuerst einen Sprachassistenten mit STT und TTS einrichten und dort testen. Für lokale Verarbeitung zum Beispiel Whisper und Piper wählen.
 
 - **Assist** – unter Gesprächspartner die gewünschte HA-Pipeline auswählen. Die Liste kommt über die HA-WebSocket-API. Der Stern in der Telefontastatur unterbricht die Wiedergabe einer KI-Antwort. Nacheinander sprechen.
 - **TRC / TAU** – zusätzlich die Sprachpipeline für STT/TTS, die interne TRC-Basisadresse samt Port, den Chat-Token und das Profil angeben. Beispiel für das Adressformat `http://interner-host:8099`. Im Zweifel den tatsächlichen Hostnamen der TRC-App verwenden. Direkter TRC-Betrieb verwendet den Wissensmodus. Für die bestehende TRC-Conversation-Integration eine HA-Pipeline mit diesem Agenten wählen.
-- Eine eigene zufällige 6- bis 10-stellige Telefon-PIN setzen und speichern. Nach der Registrierung am iPhone TAU anrufen oder **Gespräch starten** drücken. PIN nach der Ansage zügig auf der Telefontastatur eingeben. Kein # erforderlich. Drei Fehlversuche innerhalb von fünf Minuten sperren Gespräche vorübergehend. Nach der Begrüßung kurz sprechen, Antwort abwarten, Folgefrage stellen. Beenden mit Auflegen. **Audiotest** führt immer nur den Test aus.
+- Telefon-PIN leer lassen oder optional 6 bis 10 Ziffern setzen und speichern. Für eine vorhandene PIN „Gespeicherte PIN entfernen“ auswählen und speichern. Nach der Registrierung am iPhone TAU anrufen oder **Gespräch starten** drücken. Falls aktiviert, PIN nach der Ansage zügig auf der Telefontastatur eingeben. Kein # erforderlich. Drei Fehlversuche innerhalb von fünf Minuten sperren Gespräche vorübergehend. Nach der Begrüßung kurz sprechen, Antwort abwarten, Folgefrage stellen. Beenden mit Auflegen. **Audiotest** führt immer nur den Test aus.
 
 ## Störungen eingrenzen
 

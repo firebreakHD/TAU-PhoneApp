@@ -24,7 +24,13 @@ async def run():
 
     try:
         await asyncio.sleep(0.4)
-        for phase in ("Hört zu", "SRTP verbunden"):
+        for phase, mode in [
+            ("Hört zu", "echo"),
+            ("SRTP verbunden", "echo"),
+            ("Hört zu", "assist"),
+            ("Hört zu", "trc"),
+        ]:
+            station.cfg.update(mode=mode, pipe="test", pin="")
             assert lp.invite(remote.c, b"sip:test@127.0.0.1:5170")
             await until(lambda: station.status == phase)
             job = station.job

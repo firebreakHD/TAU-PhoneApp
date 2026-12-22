@@ -1,25 +1,61 @@
-# Optionale HA-Aktionen
+# Anrufe aus Home Assistant
 
-Nur für Automationen. Die Weboberfläche und die Anrufannahme funktionieren unabhängig davon.
+Die Integration wird separat vom Add-on installiert. Sie verwendet einen eigenen Schlüssel. Das Linphone-Passwort bleibt im Add-on.
 
-1. Ordner `custom_components/tau_phone` aus diesem Repository nach `/config/custom_components/tau_phone` kopieren.
-2. Mit einem Passwortmanager einen eigenen zufälligen 64-stelligen Hex-Schlüssel erstellen. Unter **Home-Assistant-Automationen** im Add-on eintragen und speichern. In `secrets.yaml` denselben Wert unter `tau_phone_key` ablegen.
-3. Den tatsächlichen internen Hostnamen aus den App-Informationen übernehmen. Bei lokaler Installation lautet er typischerweise `local-tau-phone`. Über GitHub kommt ein anderer Präfix hinzu. In `configuration.yaml` eintragen.
+## Einrichtung
 
-```yaml
-tau_phone:
-  host: local-tau-phone
-  key: !secret tau_phone_key
-```
+1. TAU Phone auf **0.2.0** aktualisieren. Im Add-on eine Assist-Pipeline oder TRC mit Sprachpipeline auswählen. Mindestens einen Kontakt aktivieren. Speichern und auf „Registriert“ warten.
+2. Unter **Home-Assistant-Automationen** den Schlüssel erzeugen, anzeigen, vor dem Speichern kopieren und sicher aufbewahren. Anschließend speichern. Ein vorhandener gemeinsamer Schlüssel kann weiterverwendet werden.
+3. [Repository als ZIP laden](https://github.com/firebreakHD/TAU-PhoneApp/archive/refs/heads/main.zip) und entpacken. Den vollständigen Ordner **aus custom_components** nach `/config/custom_components/tau_phone` kopieren. Der Zielpfad muss `/config/custom_components/tau_phone/manifest.json` enthalten. Bei einem Update den alten Integrationsordner ersetzen. Home Assistant Core neu starten.
+4. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen → TAU Phone** den internen Hostnamen aus der App-Info und den gemeinsamen Schlüssel eintragen. Der Hostname enthält weder http noch Port. Bei einer lokalen Installation ist es typischerweise `local-tau-phone`, bei GitHub hat der Name einen anderen Präfix.
+5. Als Administrator unter **Entwicklerwerkzeuge → Aktionen** zuerst `tau_phone.status` aufrufen. Bei aktiver Anmeldung ist `registered` wahr. Dann **TAU Phone → Anrufen** auswählen, einen Namen eintragen und den gewünschten Modus auswählen.
 
-4. Konfiguration prüfen und HA neu starten. Assist oder TRC mit PIN aktivieren. Unter Entwicklerwerkzeuge → Aktionen erst `tau_phone.status` prüfen. Zum Anrufen den Benutzernamen des freigegebenen Kontakts ohne Domain angeben.
+Bestehende YAML-Konfigurationen funktionieren weiter. Bei vorhandener YAML-Konfiguration Schritt 4 überspringen. Pro Installation wird nur eine Verbindung unterstützt. Zum Umstieg die bisherige Konfiguration entfernen und HA Core neu starten. Die internen Endpunkte unter Port 8098 verwenden HTTP mit Bearer-Schlüssel. Nicht am Router oder auf dem Host freigeben.
+
+## Beispiele für den YAML-Editor einer Aktion
+
+Den Beispielnamen durch einen eindeutigen Anzeigenamen oder den Benutzernamen ohne Domain ersetzen. Groß- und Kleinschreibung spielen keine Rolle. Ohne Nachricht beginnt der Gesprächsmodus mit einer Begrüßung.
+
+### Direkt anrufen und sprechen
 
 ```yaml
 action: tau_phone.call
 data:
-  contact: beispiel
-  message: "Die Wäsche ist fertig."
-  conversation: true
+  contact: Beispiel
 ```
 
-Die Nachricht wird nach erfolgreicher PIN-Eingabe gesprochen. Mit `conversation: false` endet der Anruf danach. `tau_phone.stop` beendet auch einen Timer. Die internen HTTP-Endpunkte auf Port 8098 verwenden einen Bearer-Schlüssel und werden nicht auf dem Host veröffentlicht. Das Ereignis `tau_phone_command` bestätigt nur die Annahme eines Befehls. Den tatsächlichen Zustand über `tau_phone.status` abfragen.
+### Nachricht sprechen und anschließend auflegen
+
+```yaml
+action: tau_phone.call
+data:
+  contact: Beispiel
+  message: "Die Wäsche ist fertig."
+  after: hangup
+```
+
+### Nachricht sprechen und warten, bis die Person auflegt
+
+```yaml
+action: tau_phone.call
+data:
+  contact: Beispiel
+  message: "Das Garagentor ist noch offen."
+  after: wait
+```
+
+Die Leitung bleibt ohne Spracherkennung offen. Das Gesamtlimit von vier Minuten gilt weiterhin.
+
+### Nachricht sprechen und eine Antwort ermöglichen
+
+```yaml
+action: tau_phone.call
+data:
+  contact: Beispiel
+  message: "Das Fenster ist offen. Möchtest du die Temperatur wissen?"
+  after: conversation
+```
+
+Antworten gehen an die gewählte Pipeline oder TRC. Der Ansagetext wird vorgelesen und nicht automatisch in den Kontext der KI eingefügt. Die Aktion liefert kein Antworttranskript an die Automation zurück. Ein `conversation: false` aus älteren Automationen entspricht `after: hangup` mit Nachricht. Das neue Feld hat Vorrang.
+
+Eine aktivierte PIN wird vor der Nachricht abgefragt. Ohne PIN kann auch eine Mailbox die Ansage empfangen. Verwende keine vertraulichen Texte. Das Ereignis `tau_phone_command` bestätigt die Annahme eines Befehls. Den tatsächlichen Zustand über `tau_phone.status` abfragen. `tau_phone.stop` beendet auch einen Timer.

@@ -1,21 +1,31 @@
 call:
   name: Anrufen
-  description: Ruft einen freigegebenen SIP-Benutzer an.
+  description: Ruft einen aktiven Kontakt an. Ohne Nachricht beginnt das Gespräch mit einer Begrüßung.
   fields:
     contact:
-      name: Benutzername
+      name: Kontakt
+      description: Eindeutiger Anzeigename oder Linphone-Benutzername ohne Domain.
       required: true
       selector:
         text:
     message:
-      name: Nachricht nach der PIN
+      name: Ansage
+      description: Optionaler Text mit bis zu 600 Zeichen.
       selector:
         text:
-    conversation:
-      name: Gespräch fortsetzen
-      default: true
+          multiline: true
+    after:
+      name: Nach der Ansage
+      default: conversation
       selector:
-        boolean:
+        select:
+          options:
+            - label: Auf eine Antwort hören und Gespräch führen
+              value: conversation
+            - label: Auf das Auflegen der angerufenen Person warten
+              value: wait
+            - label: Direkt auflegen
+              value: hangup
 stop:
   name: Auflegen
   description: Beendet das Gespräch oder bricht den Rückruf ab.

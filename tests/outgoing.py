@@ -5,12 +5,12 @@ from unittest.mock import patch
 import main, phone as lp
 
 
-async def run():
+async def run(pin, after):
     s = main.Station()
     s.cfg = main.validate(
         dict(
             mode="assist",
-            pin="531728",
+            pin=pin,
             pipe="mock",
             user="agent",
             password="test",
@@ -41,8 +41,8 @@ async def run():
         patch.object(s.p, "remote", lambda call: "one@sip.linphone.org"),
         patch.object(main.brain.Brain, "run", speak),
     ):
-        s.dial("one", False, "Hallo", False)
-        digits = list("531728")
+        s.dial("one", False, "Hallo", after)
+        digits = list(pin)
         when = 0
         for i in range(650):
             lp.iterate(remote.c)
@@ -59,11 +59,28 @@ async def run():
             ):
                 lp.integer("call_send_dtmf", lp.I)(call, ord(digits.pop(0)))
                 when = i + 17
-            if heard:
+            if heard and (
+                (after == "hangup" and not s.busy())
+                or (after == "wait" and s.status == "Wartet auf Auflegen")
+                or (after == "conversation" and s.status == "Hört zu")
+            ):
                 break
             await asyncio.sleep(0.02)
         print(s.status, len(s.p.digits), heard)
         assert heard == ["Hallo"]
+        if after == "hangup":
+            assert not s.busy() and s.status == "Gespräch beendet"
+        elif after == "wait":
+            assert s.busy() and s.status == "Wartet auf Auflegen"
+            lp.terminate(remote.c)
+            for _ in range(60):
+                lp.iterate(remote.c)
+                await asyncio.sleep(0.02)
+                if not s.busy():
+                    break
+            assert not s.busy() and s.status == "Beendet"
+        else:
+            assert s.status == "Hört zu"
         s.stop()
         await asyncio.sleep(0.3)
     task.cancel()
@@ -72,4 +89,6 @@ async def run():
     remote.shutdown()
 
 
-asyncio.run(run())
+asyncio.run(run("", "wait"))
+asyncio.run(run("", "conversation"))
+asyncio.run(run("531728", "hangup"))

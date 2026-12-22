@@ -66,6 +66,51 @@ class Checks(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn("pin", state["config"])
                     self.assertEqual(main.Station().cfg, self.s.cfg)
                 self.assertIn("pin", state["saved"])
+                response = await client.post(
+                    "/save", json=dict(remove_pin=True), headers={"X-Tau": "1"}
+                )
+                self.assertEqual(response.status, 200)
+                restored = main.Station()
+                self.assertFalse(restored.cfg["pin"])
+                self.assertTrue(restored.unlocked())
+                self.assertFalse(restored.allowed("unknown@sip.linphone.org"))
+
+    async def test_actions(self):
+        from aiohttp.test_utils import TestClient
+
+        app = web.Application()
+        app.router.add_post("/call", main.automation)
+        self.s.cfg.update(mode="assist", pipe="voice", key="k" * 64)
+        with (
+            patch.object(main, "station", self.s),
+            patch.object(self.s, "registered", return_value=2),
+            patch.object(self.s, "dial") as dial,
+        ):
+            async with TestClient(TestServer(app)) as client:
+                self.assertEqual((await client.post("/call", json={})).status, 403)
+
+                async def send(contact="a", **kwargs):
+                    return (
+                        await client.post(
+                            "/call",
+                            json=dict(contact=contact, **kwargs),
+                            headers={"Authorization": "Bearer " + "k" * 64},
+                        )
+                    ).status
+
+                for name in ("B", "unknown"):
+                    self.assertEqual(await send(name), 400)
+                self.assertEqual(await send(after="hangup"), 400)
+                dial.assert_not_called()
+                for mode in ("wait", "hangup", "conversation"):
+                    self.assertEqual(await send(after=mode, message="Hallo"), 200)
+                    dial.assert_called_with("one", False, "Hallo", mode)
+                self.assertEqual(
+                    await send("one", conversation=False, message="Hi"), 200
+                )
+                dial.assert_called_with("one", False, "Hi", "hangup")
+                self.s.cfg["contacts"].append(dict(name="A", user="third", on=True))
+                self.assertEqual(await send(), 400)
 
     async def test_cancel(self):
         with patch.object(self.s, "dial") as dial:

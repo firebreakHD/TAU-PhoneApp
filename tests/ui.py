@@ -40,6 +40,8 @@ with sync_playwright() as pw:
         if name == "save":
             body = calls[-1]
             config.update({k: body[k] for k in config})
+            if body["remove_pin"]:
+                saved.remove("pin")
             if body["pin"]:
                 saved.append("pin")
         r.fulfill(json=result)
@@ -60,7 +62,8 @@ with sync_playwright() as pw:
     page.reload()
     page.wait_for_selector('#mode option[value="ha:p"]', state="attached")
     assert page.input_value("#mode") == "ha:p"
-    assert page.is_disabled("#call")
+    assert page.is_enabled("#call")
+    assert page.is_hidden("#removePin")
     page.fill("#pin", "123456")
     page.click("#save")
     page.wait_for_timeout(200)
@@ -69,7 +72,16 @@ with sync_playwright() as pw:
     page.wait_for_function(
         "document.querySelector('#mode').value=='ha:p' && !document.querySelector('#call').disabled"
     )
+    page.check("#removePin")
+    page.click("#save")
+    page.wait_for_selector("#removePin", state="hidden", timeout=4000)
+    assert calls[-1]["remove_pin"] and page.is_enabled("#call")
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    page.click("summary")
+    page.click("#generate")
+    assert len(page.input_value("#key")) == 64
+    page.click("#reveal")
+    assert page.get_attribute("#key", "type") == "text"
     assert not errors, errors
     print("UI OK")
     browser.close()
